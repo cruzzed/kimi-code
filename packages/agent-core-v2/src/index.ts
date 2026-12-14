@@ -614,6 +614,7 @@ export * from '#/features/tokenCounting/agent/tokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCountingService';
 export * from '#/features/tokenCounting/flag';
+export * from '#/features/sessionDecisionMap/flag';
 export * from '#/agent/plugin/agentPlugin';
 export * from '#/agent/plugin/agentPluginOps';
 export * from '#/agent/plugin/agentPluginService';

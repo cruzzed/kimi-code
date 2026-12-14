@@ -51,13 +51,23 @@ const store = vi.hoisted(() => ({
 const sessionState = vi.hoisted(() => ({
   sessions: [] as AppSession[],
   fsHome: null as string | null,
+  experimentalFlags: {} as Record<string, boolean>,
   mergedWorkspaces: [] as Array<{ id: string; name: string }>,
   workspaceIdForSession: (session: { workspaceId?: string }) => session.workspaceId ?? '',
 }));
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
+  configStore: () => sessionState,
   sessionsStore: () => sessionState,
   workspacesStore: () => sessionState,
+}));
+
+vi.mock('../../src/renderer/components/chat/SessionDecisionMinimap.vue', () => ({
+  default: {
+    props: ['map'],
+    emits: ['select'],
+    template: '<button class="sdm-open" @click="$emit(\'select\', map.turnId)">Decision minimap</button>',
+  },
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
@@ -80,6 +90,7 @@ beforeEach(() => {
   store.refreshing.mockReset().mockReturnValue(false);
   sessionState.sessions = [];
   sessionState.fsHome = null;
+  sessionState.experimentalFlags = {};
   store.unobserveContext.mockReset();
   useContextInspector().setContextInspectorEnabled(false);
 });
@@ -548,6 +559,30 @@ describe('SessionInfoPanel', () => {
     expect(activate).toHaveBeenCalledExactlyOnceWith('tab-1');
     expect(open).toHaveBeenCalledExactlyOnceWith('term');
     expect(showTabs).toHaveBeenCalledOnce();
+  });
+
+  it('gates the decision minimap and forwards its source navigation', async () => {
+    const decisionMap = {
+      turnId: 'assistant-2',
+      source: 'flowchart TD\n  G --> P',
+      previewSource: 'flowchart TD\n  G --> P',
+      current: 'Working',
+      next: 'Test',
+    };
+    const withoutFlag = await mountPanel([readyRow()], { decisionMap });
+    expect(withoutFlag.querySelector('.sdm-open')).toBeNull();
+    app!.unmount();
+    host!.remove();
+
+    sessionState.experimentalFlags = { session_decision_minimap: true };
+    const select = vi.fn();
+    const el = await mountPanel([readyRow()], { decisionMap, onSelectDecisionMap: select });
+    expect(el.querySelector('.si-scroll + .sdm-open')).not.toBeNull();
+    el.querySelector<HTMLButtonElement>('.sdm-open')!.click();
+    expect(select).toHaveBeenCalledExactlyOnceWith('assistant-2');
+    expect(conversationPaneSource).toContain(':decision-map="sessionDecisionMap"');
+    expect(conversationPaneSource).toContain('@select-decision-map="openSessionDecisionMap"');
+    expect(conversationPaneSource).toContain('latestSessionDecisionMap(turns.value)');
   });
 
   it.each([1, 2])('shows %s non-git folder(s) with their name and state', async (count) => {

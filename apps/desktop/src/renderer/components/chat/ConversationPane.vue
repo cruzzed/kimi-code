@@ -63,6 +63,7 @@ import type { SlashCommand } from '@moonshot-ai/app-core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
+import { latestDecisionMapHeading, latestSessionDecisionMap } from '../../lib/sessionDecisionMap';
 
 const { t } = useI18n();
 
@@ -487,6 +488,19 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
       title: tocTitle(turn),
     })),
 );
+
+const sessionDecisionMap = computed(() => latestSessionDecisionMap(turns.value));
+
+async function openSessionDecisionMap(turnId: string): Promise<void> {
+  await scrollToTurn(turnId);
+  await nextTick();
+  const source = document.querySelector(`[data-turn-id="${CSS.escape(turnId)}"]`);
+  const heading = source ? latestDecisionMapHeading(source) : undefined;
+  if (!heading) return;
+  const range = document.createRange();
+  range.selectNode(heading);
+  revealTranscriptRange(range);
+}
 
 const sessionInfoAnimated = useSessionInfoMotion({
   shown: sessionInfoVisible,
@@ -1141,11 +1155,13 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :compact-phase="compactPhase"
         :tabs="panelTabs ?? []"
         :available="availableTabs ?? []"
+        :decision-map="sessionDecisionMap"
         @open-pr="(url) => emit('openPr', url)"
         @open-diff="(root) => emit('openDiff', root)"
         @activate="(id) => emit('activateTab', id)"
         @open="(type) => emit('openTab', type)"
         @show-tabs="emit('showTabs')"
+        @select-decision-map="openSessionDecisionMap"
         @compact="handleComposerCommand({ cmd: '/compact', attachments: [], preserveDraft: true })"
       />
       </Transition>

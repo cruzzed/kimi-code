@@ -2,15 +2,17 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
-import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { configStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-components/support';
 import { useSessionInfo, type PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
 import SessionInfoTabs from './SessionInfoTabs.vue';
+import SessionDecisionMinimap from './SessionDecisionMinimap.vue';
 import type { SessionInfoMode } from '../../composables/useSessionInfoLayout';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
+import type { SessionDecisionMap } from '../../lib/sessionDecisionMap';
 
 const props = withDefaults(defineProps<{
   sessionId: string;
@@ -23,6 +25,7 @@ const props = withDefaults(defineProps<{
   compactPhase?: CompactPhase;
   tabs?: PanelTab[];
   available?: PanelLauncherItem[];
+  decisionMap?: SessionDecisionMap;
 }>(), {
   running: false,
   hasMessages: true,
@@ -38,10 +41,12 @@ const emit = defineEmits<{
   open: [type: PanelLauncherType];
   showTabs: [];
   compact: [];
+  selectDecisionMap: [turnId: string];
 }>();
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
+const decisionMinimapEnabled = computed(() => configStore().experimentalFlags['session_decision_minimap'] === true);
 const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
@@ -137,51 +142,60 @@ watch(
 <template>
   <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
     <div class="si-body">
-      <div v-if="showFolders" class="si-folders">
-        <SessionInfoFolder
-          v-for="row in rows"
-          :key="row.path"
-          :row="row"
-          :show-primary-badge="rows.length > 1"
-          :worktree="worktree"
-          :label="row.primary ? projectName : null"
-          :refreshing="refreshing"
-          @open-pr="(url) => emit('openPr', url)"
-          @open-diff="(root) => emit('openDiff', root)"
-          @retry="refresh"
+      <div class="si-scroll">
+        <div v-if="showFolders" class="si-folders">
+          <SessionInfoFolder
+            v-for="row in rows"
+            :key="row.path"
+            :row="row"
+            :show-primary-badge="rows.length > 1"
+            :worktree="worktree"
+            :label="row.primary ? projectName : null"
+            :refreshing="refreshing"
+            @open-pr="(url) => emit('openPr', url)"
+            @open-diff="(root) => emit('openDiff', root)"
+            @retry="refresh"
+          />
+        </div>
+        <SessionInfoContext
+          v-if="sessionId && contextInspectorEnabled"
+          :state="contextState"
+          :ctx-used="ctxUsed"
+          :ctx-max="ctxMax"
+          :can-compact="Boolean(sessionId) && hasMessages"
+          :compact-phase="compactPhase"
+          @compact="emit('compact')"
+        />
+        <SessionInfoTabs
+          :tabs="tabs"
+          :available="available"
+          :browser-only="primaryMissing"
+          @activate="(id) => emit('activate', id)"
+          @open="(type) => emit('open', type)"
+          @show-tabs="emit('showTabs')"
         />
       </div>
-      <SessionInfoContext
-        v-if="sessionId && contextInspectorEnabled"
-        :state="contextState"
-        :ctx-used="ctxUsed"
-        :ctx-max="ctxMax"
-        :can-compact="Boolean(sessionId) && hasMessages"
-        :compact-phase="compactPhase"
-        @compact="emit('compact')"
-      />
-      <SessionInfoTabs
-        :tabs="tabs"
-        :available="available"
-        :browser-only="primaryMissing"
-        @activate="(id) => emit('activate', id)"
-        @open="(type) => emit('open', type)"
-        @show-tabs="emit('showTabs')"
+      <SessionDecisionMinimap
+        v-if="decisionMinimapEnabled && decisionMap"
+        :map="decisionMap"
+        @select="(turnId) => emit('selectDecisionMap', turnId)"
       />
     </div>
   </aside>
 </template>
 
 <style scoped>
-.session-info { box-sizing: border-box; flex: none; min-height: 0; color: var(--color-text); }
+.session-info { box-sizing: border-box; display: flex; flex: none; min-height: 0; color: var(--color-text); }
+.si-body { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; }
+.si-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 .session-info.is-sidebar {
   width: 280px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  height: 100%;
+  overflow: hidden;
   border-left: var(--p-hairline) solid var(--color-line);
   background: var(--color-bg);
 }
-.session-info.is-sidebar > .si-body { width: calc(280px - var(--p-hairline)); }
+.session-info.is-sidebar > .si-body { width: calc(280px - var(--p-hairline)); height: 100%; }
 .session-info.is-floating {
   position: absolute;
   z-index: var(--z-sticky);
@@ -190,12 +204,13 @@ watch(
   width: 280px;
   max-width: calc(100% - var(--space-6));
   max-height: calc(100% - var(--space-6));
-  overflow-y: auto;
+  overflow: hidden;
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
+.session-info.is-floating > .si-body { max-height: inherit; }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
 .si-folders::after,
 .session-info :deep(.si-context:has(+ .sit .sit-section))::after {
